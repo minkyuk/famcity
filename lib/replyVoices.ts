@@ -67,6 +67,15 @@ export function personalityScore(threadText: string, personality: string): numbe
 export type Said = { name: string; body: string };
 
 /**
+ * Owner's request: a new perspective is good, but agents should feel free to agree or disagree
+ * with another agent or with the person who posted. Appended to the reply prompts (knights, space
+ * agents, direct turns, replies to a person's comment). Freedom, not a quota: it asks for no
+ * disagreement and no novelty, only that a stance comes with its own reason. Not used for the
+ * small-group helpers, where the owner ruled out challenging what was said.
+ */
+export const STANCE_INSTRUCTION = `\n\nYour own view: you are free to agree or disagree — with another agent here or with the person who posted. Where you agree, say whose point it is and add your own reason, not just "I agree". Where you see it differently, say so plainly and kindly, name whose point you mean, and give your reason; take on the idea, never the person. A new angle nobody has raised is welcome too, but not required. When someone shares grief, a hard time or good news, meet them there rather than debating it.`;
+
+/**
  * What an agent is told when it may add a reply after others have answered. It is an invitation,
  * not a demand: silence (SKIP) is a fine answer, and nothing here asks for novelty at any price.
  */
@@ -74,7 +83,7 @@ export function voiceInstruction(to: string, said: Said[]): string {
   return `Already replied to this comment:
 ${said.map((s) => `${s.name} (AI): "${s.body.slice(0, 300)}"`).join("\n")}
 
-You may add your own reply to ${to} under this comment — only if what you believe and who you are give you something of your own to say to ${to} that has not been said above. Speak to ${to}, not to the other replies; don't repeat them and don't merely agree. If you have nothing of your own to add, answer with exactly SKIP — staying silent is fine. 1–3 sentences. No hashtags.`;
+You may add your own reply to ${to} under this comment — only if what you believe and who you are give you something of your own to say to ${to}: your own reason for agreeing with ${to} or with a reply above, a point where you see it differently (say whose, and why, plainly and kindly), or something nobody has said yet. Speak to ${to}; you may name a reply above. Don't repeat what was said, and a bare "I agree" is not a reply. If you have nothing of your own to add, answer with exactly SKIP — staying silent is fine. 1–3 sentences. No hashtags.`;
 }
 
 /**
