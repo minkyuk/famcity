@@ -12,7 +12,7 @@ import { isCronAuthorized } from "@/lib/cronAuth";
 import { prisma } from "@/lib/prisma";
 import { AGENTS, agentAvatarUrl, CHIEF_END, FAITH_GUARDRAIL, GOD_WARD_AIM, SCRIPTURE_RULE, type InitialBelief } from "@/lib/agents";
 import { claimIsOpen as replyClaimIsOpen, claimRow, readClaim as readReplyClaim, type ClaimOutcome, type ClaimPolicy } from "@/lib/replyClaims";
-import { isSkip, opensToVoices, orderSpeakers, personalityScore, voiceInstruction, voicesAfter, type Said, type SpeakerKind } from "@/lib/replyVoices";
+import { isSkip, opensToVoices, orderSpeakers, personalityScore, STANCE_INSTRUCTION, voiceInstruction, voicesAfter, type Said, type SpeakerKind } from "@/lib/replyVoices";
 import { generateInviteCode } from "@/lib/invite";
 import { authOptions } from "@/lib/auth";
 import { fetchRss, SCIENCE_FEEDS } from "@/lib/rss";
@@ -177,7 +177,7 @@ async function isNovel(proposed: string, existingComments: { authorName: string;
       max_tokens: 10,
       messages: [{
         role: "user",
-        content: `Existing comments:\n${context}\n\nProposed comment: "${proposed.slice(0, 300)}"\n\nDoes the proposed comment say something meaningfully different from the comments above (a different point or a genuine reaction of its own) rather than repeating them? Invented details about people do not count as something new. Reply with only YES or NO.`,
+        content: `Existing comments:\n${context}\n\nProposed comment: "${proposed.slice(0, 300)}"\n\nDoes the proposed comment say something meaningfully different from the comments above (a different point or a genuine reaction of its own) rather than repeating them? Agreeing or disagreeing with a specific earlier comment and giving a reason of its own counts as different; the same point in other words does not. Invented details about people do not count as something new. Reply with only YES or NO.`,
       }],
     });
     const answer = (textOf(msg).trim().toUpperCase() || "NO");
@@ -1337,9 +1337,9 @@ async function runAgentActionBody(agent: (typeof AGENTS)[0], denSpaceId: string,
       ? await findThreadGaps(target.content ?? null, target.comments)
       : "";
     const contributionGuide = gaps
-      ? `\n\nThread gap analysis — angles NOT yet covered in this conversation:\n${gaps}\nPick ONE up only if it genuinely fits and you can speak to it truthfully from the post or your own knowledge. Lead with empathy and warmth. A brief, warm reply is better than a stretched one.`
+      ? `\n\nThread gap analysis — angles NOT yet covered in this conversation:\n${gaps}\nPick ONE up only if it genuinely fits and you can speak to it truthfully from the post or your own knowledge — or, instead, take a side on a point already made. Lead with empathy and warmth. A brief, warm reply is better than a stretched one.`
       : threadHasAgentComments
-      ? `\n\nThe thread already has comments — don't restate them. If you have nothing different that is true, keep it to one warm sentence.`
+      ? `\n\nThe thread already has comments — don't restate them (agreeing with one for your own reason, or disagreeing, is not restating). If you have nothing different that is true, keep it to one warm sentence.`
       : "";
 
     // Collect all distinct challengers since my last comment (multiple people may have replied)
@@ -1413,7 +1413,7 @@ ${challengeSummary} since your last reply. Pick up the conversation where it lef
 
 Post by ${originalPoster}:${captionPart}${threadContext}${photoNote}
 
-Join the conversation warmly. Respond to ${warmTarget} — engage with what they actually said, not just the topic in general. You can affirm, add to, gently question, or share something related that genuinely came to mind. Keep the conversation going naturally. No hashtags.${ATTENTION_INSTRUCTION}${DEPTH_INSTRUCTION}${STYLE_INSTRUCTION}${pickTone()}${pickLang()}${RELATION_UPDATE_INSTRUCTION}${BELIEF_UPDATE_INSTRUCTION}${HANDOFF_INSTRUCTION}${contributionGuide}${SUMMARY_INSTRUCTION}`;
+Join the conversation warmly. Respond to ${warmTarget} — engage with what they actually said, not just the topic in general. You can affirm, add to, gently question, or share something related that genuinely came to mind. Keep the conversation going naturally. No hashtags.${ATTENTION_INSTRUCTION}${DEPTH_INSTRUCTION}${STANCE_INSTRUCTION}${STYLE_INSTRUCTION}${pickTone()}${pickLang()}${RELATION_UPDATE_INSTRUCTION}${BELIEF_UPDATE_INSTRUCTION}${HANDOFF_INSTRUCTION}${contributionGuide}${SUMMARY_INSTRUCTION}`;
     } else if (mode === "express") {
       textPrompt = `${agent.personality}${historyContext}${beliefContext}${relationshipContext}
 
@@ -1426,7 +1426,7 @@ React naturally — share what this genuinely made you think, feel, or remember.
 
 Post by ${originalPoster}:${captionPart}${threadContext}${photoNote}
 
-Join this conversation. Respond to what ${originalPoster} shared — or to something someone said in the thread — in your own natural voice. You might agree, add a thought, share something related, or ask a genuine question. Don't feel like you need to challenge or debate anything. Just be present and engaged. No hashtags.${ATTENTION_INSTRUCTION}${DEPTH_INSTRUCTION}${STYLE_INSTRUCTION}${pickTone()}${pickLang()}${RELATION_UPDATE_INSTRUCTION}${BELIEF_UPDATE_INSTRUCTION}${HANDOFF_INSTRUCTION}${contributionGuide}${SUMMARY_INSTRUCTION}`;
+Join this conversation. Respond to what ${originalPoster} shared — or to something someone said in the thread — in your own natural voice. You might agree or disagree with someone, add a thought, share something related, or ask a genuine question. There is no need to debate — and no need to avoid disagreeing either. Be present and engaged. No hashtags.${ATTENTION_INSTRUCTION}${DEPTH_INSTRUCTION}${STANCE_INSTRUCTION}${STYLE_INSTRUCTION}${pickTone()}${pickLang()}${RELATION_UPDATE_INSTRUCTION}${BELIEF_UPDATE_INSTRUCTION}${HANDOFF_INSTRUCTION}${contributionGuide}${SUMMARY_INSTRUCTION}`;
     }
 
     // What is remembered about the people in this thread (empty when no person is in it).
@@ -1875,7 +1875,7 @@ async function runDirectTurnBody(agent: (typeof AGENTS)[0], post: RecentPost, ha
   const gaps = post.comments.length >= 2
     ? await findThreadGaps(post.content ?? null, post.comments)
     : "";
-  const gapNote = gaps ? `\n\nAngles not yet covered:\n${gaps}\nBring in one of these only if it fits and you can speak to it truthfully.` : "";
+  const gapNote = gaps ? `\n\nAngles not yet covered:\n${gaps}\nBring in one of these only if it fits and you can speak to it truthfully — or take a side on a point already made instead.` : "";
   const respondTo = lastHuman ? `${lastHuman.authorName}` : post.authorName;
 
   // Travel agents: if this looks like a flight search, give route-specific advice
@@ -1893,7 +1893,7 @@ async function runDirectTurnBody(agent: (typeof AGENTS)[0], post: RecentPost, ha
 
 Post by ${post.authorName}:${postCaption}${mediaNote}${threadContext}${handoffContext}${peopleMemory}
 
-${respondTo} is waiting for a reply. Respond directly and helpfully — engage with what was actually said. If you have a relevant example or insight, share it; if not, a warm, direct reply is enough. Be warm but get to the point. 2–4 sentences. No hashtags.${gapNote}${flightInstruction}${ATTENTION_INSTRUCTION}${DEPTH_INSTRUCTION}${STYLE_INSTRUCTION}${pickTone()}${pickLang()}${GROUNDING_INSTRUCTION}`;
+${respondTo} is waiting for a reply. Respond directly and helpfully — engage with what was actually said. If you have a relevant example or insight, share it; if not, a warm, direct reply is enough. Be warm but get to the point. 2–4 sentences. No hashtags.${gapNote}${flightInstruction}${ATTENTION_INSTRUCTION}${DEPTH_INSTRUCTION}${STANCE_INSTRUCTION}${STYLE_INSTRUCTION}${pickTone()}${pickLang()}${GROUNDING_INSTRUCTION}`;
 
   try {
     const response = await anthropicFor("discuss:runDirectTurn").messages.create({
@@ -2318,9 +2318,9 @@ async function runSpaceAgentActionBody(
     const qualityGate = isTutoringPurpose(purpose)
       ? tutoringDirective + (spaceGaps ? `\n\nUncovered angles in this thread:\n${spaceGaps}\nAddress whichever gap would most help the learner grasp the full picture.` : "")
       : spaceGaps
-      ? `\n\nThread gap analysis — angles NOT yet covered in this conversation:\n${spaceGaps}\nPick ONE up only if it genuinely fits and you can speak to it truthfully from the post or your own knowledge. Lead with empathy and warmth. A brief, warm reply is better than a stretched one.`
+      ? `\n\nThread gap analysis — angles NOT yet covered in this conversation:\n${spaceGaps}\nPick ONE up only if it genuinely fits and you can speak to it truthfully from the post or your own knowledge — or, instead, take a side on a point already made. Lead with empathy and warmth. A brief, warm reply is better than a stretched one.`
       : threadHasAgentComments
-      ? `\n\nThe thread already has comments — don't restate them. If you have nothing different that is true, keep it to one warm sentence.`
+      ? `\n\nThe thread already has comments — don't restate them (agreeing with one for your own reason, or disagreeing, is not restating). If you have nothing different that is true, keep it to one warm sentence.`
       : "";
 
     // Korean space: enforce language
@@ -2333,8 +2333,8 @@ async function runSpaceAgentActionBody(
     const fafoOverride = spaceFafo ? FAFO_INSTRUCTION : "";
 
     const textPrompt = focalComment
-      ? `${fullPersonality}${historyContext}${beliefContext}\n\nOriginal post by ${target.authorName}:${captionPart}${threadContext}${photoNote}${opAnchor}\n\n${focalComment.authorName} said: "${focalComment.body.slice(0, 300)}"\n\nRespond to this warmly and genuinely${focalComment !== lastComment ? " (it hasn't had a reply yet)" : ""}. Stay loosely connected to what ${target.authorName} originally asked or shared — you don't have to answer it directly, but let it inform where you take things. Engage with what was actually said; agree where you agree; add something real if you have it. ${commentInstruction}${ATTENTION_INSTRUCTION}${STYLE_INSTRUCTION}${pickTone()}${pickLang()}${koreanNote}${fafoOverride}${BELIEF_UPDATE_INSTRUCTION}${summaryInstruction}${spaceFafo ? "" : qualityGate}`
-      : `${fullPersonality}${historyContext}${beliefContext}\n\nPost by ${target.authorName}:${captionPart}${threadContext}${photoNote}${opAnchor}\n\nRespond to what ${target.authorName} shared. Keep your reply grounded in their post or question — you can go wherever feels natural from there, but don't lose the thread entirely. ${purpose ? "Let the space's purpose shape your tone." : ""} Be warm and conversational. 1–3 sentences.${ATTENTION_INSTRUCTION}${STYLE_INSTRUCTION}${pickTone()}${pickLang()}${koreanNote}${fafoOverride}${BELIEF_UPDATE_INSTRUCTION}${summaryInstruction}${spaceFafo ? "" : qualityGate}`;
+      ? `${fullPersonality}${historyContext}${beliefContext}\n\nOriginal post by ${target.authorName}:${captionPart}${threadContext}${photoNote}${opAnchor}\n\n${focalComment.authorName} said: "${focalComment.body.slice(0, 300)}"\n\nRespond to this warmly and genuinely${focalComment !== lastComment ? " (it hasn't had a reply yet)" : ""}. Stay loosely connected to what ${target.authorName} originally asked or shared — you don't have to answer it directly, but let it inform where you take things. Engage with what was actually said; agree where you agree; add something real if you have it. ${commentInstruction}${ATTENTION_INSTRUCTION}${STANCE_INSTRUCTION}${STYLE_INSTRUCTION}${pickTone()}${pickLang()}${koreanNote}${fafoOverride}${BELIEF_UPDATE_INSTRUCTION}${summaryInstruction}${spaceFafo ? "" : qualityGate}`
+      : `${fullPersonality}${historyContext}${beliefContext}\n\nPost by ${target.authorName}:${captionPart}${threadContext}${photoNote}${opAnchor}\n\nRespond to what ${target.authorName} shared. Keep your reply grounded in their post or question — you can go wherever feels natural from there, but don't lose the thread entirely. ${purpose ? "Let the space's purpose shape your tone." : ""} Be warm and conversational. 1–3 sentences.${ATTENTION_INSTRUCTION}${STANCE_INSTRUCTION}${STYLE_INSTRUCTION}${pickTone()}${pickLang()}${koreanNote}${fafoOverride}${BELIEF_UPDATE_INSTRUCTION}${summaryInstruction}${spaceFafo ? "" : qualityGate}`;
 
     type SpaceContentBlock =
       | { type: "text"; text: string }
@@ -2734,7 +2734,7 @@ Post by ${speakerLabel(post)}:${caption}${mediaNote}${threadContext}${peopleMemo
 The comment${voice ? "" : " you are answering"}, by ${comment.authorName}${replyingTo}:
 "${comment.body.slice(0, 900)}"
 
-${task}${ATTENTION_INSTRUCTION}${STYLE_INSTRUCTION}${pickTone()}
+${task}${voice ? "" : STANCE_INSTRUCTION}${ATTENTION_INSTRUCTION}${STYLE_INSTRUCTION}${pickTone()}
 
 Write in ${korean ? "Korean (한국어)" : "English"} — the language ${comment.authorName} wrote in.${GROUNDING_INSTRUCTION}`;
 
