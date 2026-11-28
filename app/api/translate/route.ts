@@ -1,8 +1,9 @@
+import Anthropic from "@anthropic-ai/sdk";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { AGENT_MODEL, AGENT_REQUEST, anthropicFor, textOf } from "@/lib/anthropic";
-import { recordAiCall } from "@/lib/aiCallLog";
+import { classifyAiError, recordAiCall } from "@/lib/aiCallLog";
 import { TranslateSchema, TRANSLATE_MAX_CHARS } from "@/lib/validators";
 
 // Long posts take a while to translate; the platform default can cut the request off mid-way.
@@ -16,6 +17,19 @@ function logRejected(status: number, message: string) {
     errorType: "invalid_request", errorMessage: message,
     inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, durationMs: 0,
   });
+}
+
+/**
+ * What the button should say when the AI call itself failed. "Tap to retry" is right for a blip,
+ * wrong when the account is out of credit (seen live: every translation failed for a day and the
+ * button kept inviting retries): billing, a bad key or a retired model don't fix themselves.
+ */
+function failureCode(err: unknown): "ai_unavailable" | "busy" | "failed" {
+  if (!(err instanceof Anthropic.APIError) || typeof err.status !== "number") return "failed";
+  const kind = classifyAiError(err.status, null, err.message);
+  if (kind === "billing" || kind === "auth" || kind === "not_found") return "ai_unavailable";
+  if (kind === "rate_limit" || kind === "overloaded") return "busy";
+  return "failed";
 }
 
 export async function POST(req: NextRequest) {
@@ -52,8 +66,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "empty" }, { status: 502 });
     }
     return NextResponse.json({ translated });
-  } catch {
+  } catch (err) {
     // The API error itself is already in AiCallLog (tracked fetch).
-    return NextResponse.json({ error: "failed" }, { status: 502 });
+    const code = failureCode(err);
+    return NextResponse.json({ error: code }, { status: code === "failed" ? 502 : 503 });
   }
 }
