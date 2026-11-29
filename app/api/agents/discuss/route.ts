@@ -2650,6 +2650,14 @@ const REPLY_SPEAKERS_PER_RUN = 2;
 const REPLY_VOICES_BUDGET_MS = 150 * 1000;
 /** The sweep looks back this far for a person still waiting. */
 const REPLY_SWEEP_WINDOW_MS = 6 * 60 * 60 * 1000;
+/**
+ * …and further back than that, a comment whose reply is still owed — its claim is open: drafts
+ * failed a gate, or the AI service was down — keeps its place for this long. Without it an outage
+ * lost replies for good: the credit ran out for 34+ hours (2026-11-27/29) and a comment from
+ * the first day fell out of the 6h window while every attempt was failing. A comment nobody has
+ * tried yet is never picked up from back there.
+ */
+const REPLY_BACKLOG_WINDOW_MS = 72 * 60 * 60 * 1000;
 /** …and leaves a fresh comment to its own trigger for this long. */
 const REPLY_SWEEP_GRACE_MS = 2 * 60 * 1000;
 /** Comments answered per sweep (the trigger answers almost everyone; this catches the rest)… */
@@ -2903,29 +2911,36 @@ async function loadThreadWith(postId: string, commentId: string): Promise<Devoti
 async function answerWaitingComments(): Promise<void> {
   const now = Date.now();
   const since = new Date(now - REPLY_SWEEP_WINDOW_MS);
+  const backlogSince = new Date(now - REPLY_BACKLOG_WINDOW_MS);
   // Only comments with no agent reply under them: answered ones never fill the page.
-  const recent = await prisma.comment.findMany({
-    where: {
-      userId: { not: null },
-      createdAt: { gte: since, lte: new Date(now - REPLY_SWEEP_GRACE_MS) },
-      post: { isPrivate: false },
-      replies: { none: { userId: null } },
-    },
-    orderBy: { createdAt: "asc" },
-    take: 60,
-    select: { id: true, postId: true, createdAt: true, post: { select: { spaceId: true, space: { select: { purpose: true } } } } },
+  const unanswered = (createdAt: { gte: Date; lte?: Date; lt?: Date }) => ({
+    userId: { not: null },
+    createdAt,
+    post: { isPrivate: false },
+    replies: { none: { userId: null } },
   });
+  const select = { id: true, postId: true, createdAt: true, post: { select: { spaceId: true, space: { select: { purpose: true } } } } } as const;
+  const [recent, backlog] = await Promise.all([
+    prisma.comment.findMany({ where: unanswered({ gte: since, lte: new Date(now - REPLY_SWEEP_GRACE_MS) }), orderBy: { createdAt: "asc" }, take: 60, select }),
+    // Older ones still owed a reply (kept only if their claim is open, below), newest first so a
+    // page of them can't be filled by the oldest.
+    prisma.comment.findMany({ where: unanswered({ gte: backlogSince, lt: since }), orderBy: { createdAt: "desc" }, take: 40, select }),
+  ]);
+  const inBacklog = (c: (typeof recent)[number]) => c.createdAt < since;
   // Small-group comments are swept too, under the helpers' claim rows (and only those written
-  // since the helpers began answering every comment).
+  // since the helpers began answering every comment, and within the helpers' own 48h).
   const inSmallGroup = (c: (typeof recent)[number]) => !!c.post.spaceId && isDevotionalPurpose(c.post.space?.purpose);
   const keyOf = (c: (typeof recent)[number]) => (inSmallGroup(c) ? devotionalClaimKey(c.postId, c.id) : `${REPLY_CLAIM_PREFIX}${c.id}`);
-  const candidates = recent.filter((c) => !inSmallGroup(c) || c.createdAt >= EVERY_COMMENT_FROM);
+  // Whoever has waited longest is answered first.
+  const candidates = [...backlog.reverse(), ...recent].filter(
+    (c) => !inSmallGroup(c) || (c.createdAt >= EVERY_COMMENT_FROM && now - c.createdAt.getTime() < DEVOTIONAL_ANSWER_WINDOW_MS),
+  );
   if (candidates.length === 0) return;
 
   const [claimRows, agentComments] = await Promise.all([
     prisma.agentMemory.findMany({ where: { agentSlug: { in: candidates.map(keyOf) } }, select: { agentSlug: true, beliefs: true, updatedAt: true } }),
     prisma.comment.findMany({
-      where: { postId: { in: [...new Set(candidates.map((c) => c.postId))] }, userId: null, createdAt: { gte: since } },
+      where: { postId: { in: [...new Set(candidates.map((c) => c.postId))] }, userId: null, createdAt: { gte: backlogSince } },
       orderBy: { createdAt: "desc" },
       take: 500,
       select: { postId: true, parentId: true, createdAt: true },
@@ -2936,6 +2951,7 @@ async function answerWaitingComments(): Promise<void> {
     if (agentComments.some((a) => a.parentId === c.id)) return false; // answered under it
     const claim = claims.get(keyOf(c));
     if (claim) return inSmallGroup(c) ? claimIsOpen(claim, now) : replyClaimIsOpen(claim, now, REPLY_POLICY);
+    if (inBacklog(c)) return false; // nobody tried it: older comments are carried over only while a reply is owed
     // Never triggered (the page closed first): waiting — except a comment from before replies
     // were threaded, which was answered by any agent speaking in its thread after it.
     return c.createdAt >= THREADED_REPLIES_FROM || !agentComments.some((a) => a.postId === c.postId && a.createdAt > c.createdAt);
@@ -2947,10 +2963,13 @@ async function answerWaitingComments(): Promise<void> {
   }
 }
 
-/** Claim rows are only needed while a comment can still be swept; older ones are cleared. */
+/**
+ * Claim rows are only needed while a comment can still be swept — and an open one is what carries
+ * a comment over into the backlog, so it is kept for the whole backlog window; older ones are cleared.
+ */
 const pruneReplyClaims = () =>
   prisma.agentMemory
-    .deleteMany({ where: { agentSlug: { startsWith: REPLY_CLAIM_PREFIX }, updatedAt: { lt: new Date(Date.now() - REPLY_SWEEP_WINDOW_MS - 24 * 60 * 60 * 1000) } } })
+    .deleteMany({ where: { agentSlug: { startsWith: REPLY_CLAIM_PREFIX }, updatedAt: { lt: new Date(Date.now() - REPLY_BACKLOG_WINDOW_MS - 24 * 60 * 60 * 1000) } } })
     .catch(() => {});
 
 // ── Small-group (목장) spaces ────────────────────────────────────────────────────────────────
