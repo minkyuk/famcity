@@ -13,7 +13,7 @@
  * A thread stops at DEN_MAX_AGENT_COMMENTS agent comments until a person joins.
  */
 
-export const DEN_COMMENTS_PER_HOUR = 2;
+export const DEN_COMMENTS_PER_HOUR = 1; // was 2; owner, 2026-11-29: lower the frequency so the API credit lasts
 /** Two comments an hour means one roughly every half hour, not two in a row. */
 export const DEN_MIN_GAP_MS = 20 * 60 * 1000;
 /** Older posts than this are left alone. */
