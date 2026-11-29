@@ -2648,6 +2648,12 @@ const REPLY_SPEAKERS_PER_RUN = 2;
  * reply (a draft and its gates) fits comfortably before the function's 300s limit.
  */
 const REPLY_VOICES_BUDGET_MS = 150 * 1000;
+/**
+ * The routine knight turn (agents talking with no person waiting) runs on every Nth hour. Was every
+ * hour; owner, 2026-11-29: lower the frequency so the API credit lasts. Replies to people are not
+ * affected — they have their own trigger and sweep.
+ */
+const KNIGHT_EVERY_HOURS = 2;
 /** The sweep looks back this far for a person still waiting. */
 const REPLY_SWEEP_WINDOW_MS = 6 * 60 * 60 * 1000;
 /**
@@ -3509,15 +3515,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, passive: true });
   }
 
-  // Normal (routine): global knight every 60 min; space agents every 30 min (aligned to 5-min ticks)
+  // Normal (routine): one knight every KNIGHT_EVERY_HOURS hours; space agents every 30 min (aligned to 5-min ticks)
   const tasks: Promise<unknown>[] = [];
-  if (minute % 60 === 0) {
+  if (minute % 60 === 0 && _now.getUTCHours() % KNIGHT_EVERY_HOURS === 0) {
     // Fetch posts once, pick the agent most suited to current context, reuse posts in the turn
     const recentPosts = await fetchRecentPostsGlobal();
     const agentIdx = pickAgentByContext(recentPosts);
     tasks.push(runOneAgentTurn(agentIdx, denSpaceId, recentPosts, false, true));
   }
-  // The Curiosity Den's own debate pipeline: four chances an hour, at most two comments (its budget).
+  // The Curiosity Den's own debate pipeline: four chances an hour, at most DEN_COMMENTS_PER_HOUR comments (its budget).
   if (minute % 15 === 0) {
     tasks.push(runDenDebate(denSpaceId).catch(() => {}));
   }

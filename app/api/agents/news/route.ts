@@ -95,6 +95,11 @@ function withOthers<T extends NewsStory>(pick: { story: T; others: T[] }): T {
 }
 
 const BREAKING_MS = 2 * 60 * 60 * 1000;
+/**
+ * The cron runs every 6 hours (vercel.json; owner, 2026-11-29: run less often so the API credit
+ * lasts — it was every 2h and wrote ~40 posts a day). Candidates come from the time since the
+ * last run; breaking ones are still tagged for the voters.
+ */
 const RECENT_MS = 6 * 60 * 60 * 1000;
 const FALLBACK_MS = 24 * 60 * 60 * 1000;
 /** Stories are taken from the last 24h of the feeds, so the "already posted" check looks back just as far. */
@@ -292,7 +297,9 @@ async function postVotedStories(recentHeadlines: string[], publish: Publish, rep
 
   const breaking = all.filter((c) => c.ageMs <= BREAKING_MS);
   const recent = all.filter((c) => c.ageMs <= RECENT_MS);
-  const pool = breaking.length >= 2 ? breaking : recent.length >= 2 ? recent : all;
+  // Every 6 hours, so the whole time since the last run is in the pool — preferring only the last
+  // 2 hours (as when it ran every 2h) would skip most of what happened in between.
+  const pool = recent.length >= 2 ? recent : all;
 
   // Drop already-posted stories, then spread the candidates across outlets and leanings; reports
   // of the same event by several outlets become one candidate that cites them all.
