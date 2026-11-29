@@ -1,7 +1,8 @@
 /**
  * Family News post format (v2). Pure helpers: prompts, defensive parsing, assembly.
  *
- * Every post opens with the headline and a TL;DR (English + Korean), then the 5W1H facts taken
+ * Every post opens with the headline and a TL;DR (English + Korean), then the story itself — a
+ * short report of the news, as long as the source supports — and the 5W1H facts, both taken
  * only from the source text, then two perspectives in a fixed order: the God-centered reading
  * first, and after it a human-standards reading that states the progressive and the conservative
  * view fairly — without manufacturing a conflict the story doesn't have.
@@ -187,7 +188,7 @@ export function clip(text: string, max: number): string {
 /** A story is posted only when at least this many voters chose it. */
 export const MIN_VOTES_TO_POST = 2;
 
-const BRIEF_FIELDS = ["tldr", "who", "what", "when", "where", "why", "how", "helps", "hurts"] as const;
+const BRIEF_FIELDS = ["tldr", "story", "who", "what", "when", "where", "why", "how", "helps", "hurts"] as const;
 export type BriefField = (typeof BRIEF_FIELDS)[number];
 export type Brief = Partial<Record<BriefField, string>>;
 
@@ -195,12 +196,14 @@ export type Brief = Partial<Record<BriefField, string>>;
 const ALIASES: Record<NewsLang, Record<BriefField, string[]>> = {
   en: {
     tldr: ["TLDR", "TL;DR", "TL; DR", "SUMMARY"],
+    story: ["STORY", "THE STORY", "REPORT"],
     who: ["WHO"], what: ["WHAT"], when: ["WHEN"], where: ["WHERE"], why: ["WHY"], how: ["HOW"],
     helps: ["HELPS", "GAINS", "BENEFITS", "WINNERS"],
     hurts: ["HURTS", "LOSES", "COSTS", "LOSERS"],
   },
   ko: {
     tldr: ["요약", "TL;DR", "TLDR"],
+    story: ["기사", "보도 내용", "보도"],
     who: ["누가"], what: ["무엇을", "무엇"], when: ["언제"], where: ["어디서", "어디에서"], why: ["왜"], how: ["어떻게"],
     helps: ["도움", "도움이 되는 쪽", "이득", "수혜"],
     hurts: ["부담", "부담이 되는 쪽", "손해", "피해"],
@@ -209,8 +212,8 @@ const ALIASES: Record<NewsLang, Record<BriefField, string[]>> = {
 
 /** Label shown in the post. */
 const DISPLAY: Record<NewsLang, Record<BriefField, string>> = {
-  en: { tldr: "TL;DR", who: "Who", what: "What", when: "When", where: "Where", why: "Why", how: "How", helps: "➕ Helps", hurts: "➖ Hurts" },
-  ko: { tldr: "요약", who: "누가", what: "무엇을", when: "언제", where: "어디서", why: "왜", how: "어떻게", helps: "➕ 도움이 되는 쪽", hurts: "➖ 부담이 되는 쪽" },
+  en: { tldr: "TL;DR", story: "🗞️ The story", who: "Who", what: "What", when: "When", where: "Where", why: "Why", how: "How", helps: "➕ Helps", hurts: "➖ Hurts" },
+  ko: { tldr: "요약", story: "🗞️ 기사", who: "누가", what: "무엇을", when: "언제", where: "어디서", why: "왜", how: "어떻게", helps: "➕ 도움이 되는 쪽", hurts: "➖ 부담이 되는 쪽" },
 };
 
 export const NOT_STATED: Record<NewsLang, string> = { en: "Not stated in the source", ko: "출처에 없음" };
@@ -244,14 +247,16 @@ export function briefPrompt(lang: NewsLang, story: NewsStory): string {
 본문: ${text}
 
 작성 규칙:
-- 각 줄은 짧은 한 문장(70자 이내)으로, 가장 중요한 것만 쓰세요. 요약만 두 문장까지 가능합니다.
+- "누가"부터 "어떻게"까지 각 줄은 짧은 한 문장(70자 이내)으로, 가장 중요한 것만 쓰세요. "요약"과 "기사"는 더 깁니다 (아래 줄 설명 참고).
+- "기사"는 이 소식 자체를 전하는 짧은 보도문입니다. 본문이 뒷받침하는 만큼만 쓰세요: 본문이 짧으면 기사도 짧게 쓰고, 문장을 늘리려고 내용을 부풀리거나 본문에 없는 사실을 더하지 마세요.
 - 사실을 바로 서술하세요. "본문에 따르면", "출처는 ~라고 전한다" 같은 표현이나 본문에 대한 평가, 괄호 속 원문 인용을 쓰지 마세요.
 - 확인되지 않은 주장은 누가 한 주장인지 밝히세요 (예: "소송은 ~라고 주장한다", "경찰은 ~라고 밝혔다").
 - 외국 인명·기관명은 한글로 쓰고, 처음 한 번만 원어를 괄호로 덧붙이세요.
 - "도움"과 "부담" 두 줄은 이 소식의 득실을 객관적으로 정리하는 곳입니다. 줄마다 구체적인 대상(집단·기업·국가)을 최대 세 곳 쓰고, 대상 뒤에 " — "와 함께 어떻게 도움이 되거나 부담이 되는지 적으세요 (예: "예금자 — 예금 이자 상승; 수출 기업 — 환율 효과"). 이 두 줄은 110자까지 쓸 수 있습니다. 위 사실에서 바로 따라오는 결과만 쓰고, 본문에 없는 숫자나 추측을 덧붙이지 말며, 칭찬이나 비난 없이 서술하세요. 확실하지 않은 효과는 "~할 수 있음"으로 쓰세요. 거의 모든 소식은 누군가의 입지(돈·권한·안전·평판)를 유리하게 하고 다른 누군가에게는 불리하게 하므로 양쪽을 구체적으로 찾으세요. 위 사실만으로는 정말 대상을 짚을 수 없을 때에만 정확히 "${NO_CLEAR_PARTY.ko}"이라고 쓰세요.
 
-아래 아홉 줄을 이 순서대로, 한 줄에 하나씩, 일반 텍스트로만 쓰세요 (마크다운·별표 금지):
-요약: 가장 중요한 사실 (핵심 수치가 있으면 그것부터)
+아래 열 줄을 이 순서대로, 한 줄에 하나씩, 일반 텍스트로만 쓰세요 (마크다운·별표 금지):
+요약: 두세 문장(160자 이내) — 무슨 일이 일어났는지, 핵심 수치나 내용(있으면 그것부터), 그리고 이 일이 사람들에게 어떤 의미인지
+기사: 한 문단, 3~6문장(400자 이내) — 무슨 일이 있었는지, 핵심 내용과 수치, 누가 무엇을 말했는지(말한 주체를 밝혀서), 본문이 전하는 배경, 본문에 있다면 앞으로의 일정
 누가: 관련된 사람, 기관, 국가
 무엇을: 무슨 일이 일어났는지
 언제: 일어난 때. 본문에 날짜가 없으면 ${published ? `"${published} 보도"` : `"${NOT_STATED.ko}"`}라고만 쓰세요
@@ -268,13 +273,15 @@ HEADLINE: ${story.title}
 TEXT: ${text}
 
 Rules:
-- Each line is ONE short sentence (25 words at most) with only the most important point. The TLDR alone may be two sentences.
+- Each line from WHO to HOW is ONE short sentence (25 words at most) with only the most important point. TLDR and STORY are longer (see their lines below).
+- STORY is the news itself, told as a short report. Write only as much as the text supports: a short source gets a short story. Never pad it, and never add a fact to make it longer.
 - State the facts directly. Do not write "the text says" or "according to the source", do not comment on what the source leaves out, and do not quote the text in parentheses.
 - Keep unproven claims attributed to whoever made them ("the lawsuit alleges…", "police say…").
 - HELPS and HURTS are the objective balance sheet of this news. On each line name up to three specific parties (groups, companies, countries) and, after a dash, the concrete way it helps or costs them ("Savers — higher interest on deposits; Exporters — a weaker currency"). These two lines may run to 40 words. Direct consequences of the facts above only: no speculation beyond them, no numbers that are not in the text, no praise or blame; say "may" where the effect is not certain. Nearly every story strengthens someone's position and weakens someone else's — in money, power, safety or reputation — so look for both sides concretely; only when you truly cannot name a party from the facts, write exactly "${NO_CLEAR_PARTY.en}".
 
-Write exactly these nine lines in this order, one per line, plain text only (no markdown, no asterisks):
-TLDR: the most important fact (lead with the key number if there is one)
+Write exactly these ten lines in this order, one per line, plain text only (no markdown, no asterisks):
+TLDR: 2–3 sentences, at most 60 words: what happened, the key number or detail (lead with it if there is one), and what it means for the people affected
+STORY: one paragraph of 3–6 sentences, at most 130 words: what happened, the key details and numbers, who said what (attributed), the background the text gives, and what comes next if it says
 WHO: the people, organisations or countries involved
 WHAT: what happened
 WHEN: when it happened; if the text gives no date, write only ${published ? `"Reported ${published}"` : `"${NOT_STATED.en}"`}
@@ -430,6 +437,11 @@ function briefLines(lang: NewsLang, b: Brief): string[] {
     .map((f) => `${DISPLAY[lang][f]}: ${b[f]}`);
 }
 
+/** The story paragraph under its heading; nothing when the model gave none (it is optional — a cut-off reply loses it). */
+function storyParagraph(lang: NewsLang, b: Brief): string | null {
+  return b.story && !isNotStated(b.story) ? `${DISPLAY[lang].story}\n${b.story}` : null;
+}
+
 const isNoParty = (v: string | undefined) => {
   const t = (v ?? "").trim().toLowerCase().replace(/[."']/g, "");
   return isNotStated(v) || t.startsWith(NO_CLEAR_PARTY.en.toLowerCase()) || t.startsWith(NO_CLEAR_PARTY.ko);
@@ -465,7 +477,7 @@ export function toPerspective(agent: string, raw: string, langs: "both" | "ko"):
 
 /**
  * Builds the post text. Line 1 is always the headline (the dedup check reads it) and the
- * TL;DR lines come right after it, then the facts, then the balance sheet (who it helps, who it
+ * TL;DR lines come right after it, then in each language the story paragraph and the facts, then the balance sheet (who it helps, who it
  * costs), then the two readings. Sections with no content are left out. The human view is only
  * shown after a God-centered view in the same language — never on its own.
  */
@@ -491,13 +503,13 @@ export function assembleNewsPost(p: {
     ko?.tldr && `${DISPLAY.ko.tldr}: ${ko.tldr}`,
   );
 
-  const enSection = en && block(...briefLines("en", en), `Source: ${source}`, also && `Also reported by: ${also}`);
+  const enSection = en && [storyParagraph("en", en), block(...briefLines("en", en), `Source: ${source}`, also && `Also reported by: ${also}`)].filter(Boolean).join("\n\n");
   const enViews = [
     godView?.en && `✝️ God-centered view — ${godView.agent}\n${godView.en}`,
     godView?.en && humanView?.en && `⚖️ Human view — ${humanView.agent}\n${humanView.en}`,
   ].filter(Boolean).join("\n\n");
 
-  const koBody = ko && block(...briefLines("ko", ko), `출처: ${source}`, also && `함께 보도한 매체: ${also}`);
+  const koBody = ko && [storyParagraph("ko", ko), block(...briefLines("ko", ko), `출처: ${source}`, also && `함께 보도한 매체: ${also}`)].filter(Boolean).join("\n\n");
   const koViews = [
     godView?.ko && `✝️ 하나님 중심의 관점 — ${godView.agent}\n${godView.ko}`,
     godView?.ko && humanView?.ko && `⚖️ 사람의 관점 — ${humanView.agent}\n${humanView.ko}`,
