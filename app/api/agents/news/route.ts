@@ -197,8 +197,9 @@ async function composeStory(o: {
   const [enRaw, koRaw, godRaw, humanRaw] = await Promise.allSettled([
     // Budgets leave room for the Korean half: Korean costs roughly twice the tokens of the same
     // sentence in English, and a cut-off reply loses its last line ("정리:").
-    both ? ask("news:report", o.reporter, briefPrompt("en", o.story), 800, "lines") : Promise.resolve(""),
-    ask(both ? "news:reportKorean" : "news:koreanFeed", o.reporter, briefPrompt("ko", o.story), 1300, "lines"),
+    // The story paragraph (up to ~130 words / 400자) needs room too.
+    both ? ask("news:report", o.reporter, briefPrompt("en", o.story), 1200, "lines") : Promise.resolve(""),
+    ask(both ? "news:reportKorean" : "news:koreanFeed", o.reporter, briefPrompt("ko", o.story), 2000, "lines"),
     // A reading never questions or is cynical about God or His Word (lib/reverence.ts), and every
     // passage it cites must exist and say what the reading says it says (lib/scripture.ts). One
     // that is refused by either is written once more, told why; refused twice, it is left out (and
