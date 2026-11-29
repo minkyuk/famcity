@@ -255,10 +255,13 @@ export type DailySpend = {
   byModel: { model: string | null; calls: number; okCalls: number; inputTokens: number; outputTokens: number; costUsd: number | null }[];
   /** Successful calls that logged no tokens at all (streamed, e.g. /analyze): their cost is not in costUsd. */
   untracked: { route: string; calls: number }[];
+  /** Where the day's cost went, by `route:purpose` label, biggest first. */
+  byRoute: { route: string; calls: number; costUsd: number }[];
 };
 
 type SpendRow = { day: string; model: string | null; calls: number; ok_calls: number; input: number; output: number; cache_read: number; cache_write: number };
 type UntrackedRow = { day: string; route: string; calls: number };
+type RouteRow = { day: string; route: string; model: string | null; calls: number; input: number; output: number; cache_read: number; cache_write: number };
 
 /**
  * What the AI calls cost per UTC day, by model, for the last `days` days (the log keeps 14) —
@@ -268,7 +271,7 @@ type UntrackedRow = { day: string; route: string; calls: number };
 export async function loadDailySpend(days = 14): Promise<DailySpend[]> {
   await ensureAiCallLogTable();
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-  const [rows, untracked] = await Promise.all([
+  const [rows, untracked, routes] = await Promise.all([
     prisma.$queryRaw<SpendRow[]>`
       SELECT to_char(date_trunc('day', "createdAt"), 'YYYY-MM-DD') AS day, model,
              COUNT(*)::int AS calls, (COUNT(*) FILTER (WHERE ok))::int AS ok_calls,
@@ -280,11 +283,16 @@ export async function loadDailySpend(days = 14): Promise<DailySpend[]> {
       FROM "AiCallLog"
       WHERE "createdAt" >= ${since} AND ok AND "inputTokens" = 0 AND "outputTokens" = 0 AND route <> 'admin-ping'
       GROUP BY 1, 2`,
+    prisma.$queryRaw<RouteRow[]>`
+      SELECT to_char(date_trunc('day', "createdAt"), 'YYYY-MM-DD') AS day, route, model, COUNT(*)::int AS calls,
+             COALESCE(SUM("inputTokens"), 0)::int AS input, COALESCE(SUM("outputTokens"), 0)::int AS output,
+             COALESCE(SUM("cacheReadTokens"), 0)::int AS cache_read, COALESCE(SUM("cacheWriteTokens"), 0)::int AS cache_write
+      FROM "AiCallLog" WHERE "createdAt" >= ${since} GROUP BY 1, 2, 3`,
   ]);
   const byDay = new Map<string, DailySpend>();
   const dayOf = (day: string) => {
     let d = byDay.get(day);
-    if (!d) { d = { day, calls: 0, okCalls: 0, costUsd: 0, byModel: [], untracked: [] }; byDay.set(day, d); }
+    if (!d) { d = { day, calls: 0, okCalls: 0, costUsd: 0, byModel: [], untracked: [], byRoute: [] }; byDay.set(day, d); }
     return d;
   };
   for (const r of rows) {
@@ -297,5 +305,13 @@ export async function loadDailySpend(days = 14): Promise<DailySpend[]> {
     d.byModel.push({ model: r.model, calls: r.calls, okCalls: r.ok_calls, inputTokens: r.input, outputTokens: r.output, costUsd: cost });
   }
   for (const u of untracked) dayOf(u.day).untracked.push({ route: u.route, calls: u.calls });
+  for (const r of routes) {
+    const p = priceFor(r.model);
+    const cost = p ? (r.input * p.input + r.output * p.output + r.cache_read * p.cacheRead + r.cache_write * p.cacheWrite) / 1e6 : 0;
+    const list = dayOf(r.day).byRoute;
+    const same = list.find((x) => x.route === r.route);
+    if (same) { same.calls += r.calls; same.costUsd += cost; } else list.push({ route: r.route, calls: r.calls, costUsd: cost });
+  }
+  for (const d of byDay.values()) d.byRoute.sort((a, b) => b.costUsd - a.costUsd);
   return [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
 }
