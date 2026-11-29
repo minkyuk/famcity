@@ -3,7 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { isAdmin } from "@/lib/admin";
 import { isCronAuthorized, presentedCronSecret } from "@/lib/cronAuth";
-import { loadAiHealth } from "@/lib/aiHealth";
+import { loadAiHealth, loadDailySpend } from "@/lib/aiHealth";
 import { pingAgentModel } from "@/lib/aiPing";
 import { loadDailyActivity } from "@/lib/activityHistory";
 import { checkRecentImages } from "@/lib/imageHealth";
@@ -37,7 +37,8 @@ function forbiddenReason(req: NextRequest): string {
  * Auth: CRON_SECRET (x-cron-secret header / Bearer, same as the crons) or an admin session.
  * Read-only, except `?ping=1`, which also sends one 1-token live request (fraction of a cent).
  * `?images=1` (with optional `space=<part of a name>` and `days=<n>`) also fetches the newest
- * photo files and reports what each one really is — never a photo URL or post text.
+ * photo files and reports what each one really is — never a photo URL or post text. `?spend=1`
+ * adds the estimated AI spend per day and model for the last 14 days.
  */
 export async function GET(req: NextRequest) {
   if (!isCronAuthorized(req)) {
@@ -57,16 +58,18 @@ export async function GET(req: NextRequest) {
     images: q.get("images") ?? undefined,
     space: q.get("space") ?? undefined,
     days: q.get("days") ?? undefined,
+    spend: q.get("spend") ?? undefined,
   });
   if (!parsed.success) return NextResponse.json({ error: "Invalid query" }, { status: 400 });
 
-  const [health, ping, dailyActivity, images] = await Promise.all([
+  const [health, ping, dailyActivity, images, spend] = await Promise.all([
     loadAiHealth(),
     parsed.data.ping ? pingAgentModel() : Promise.resolve(null),
     loadDailyActivity().catch(() => []),
     parsed.data.images
       ? checkRecentImages({ spaceName: parsed.data.space ?? null, days: parsed.data.days ?? 30 }).catch((err: unknown) => ({ error: err instanceof Error ? err.message : "image check failed" }))
       : Promise.resolve(null),
+    parsed.data.spend ? loadDailySpend(14).catch((err: unknown) => ({ error: err instanceof Error ? err.message : "spend failed" })) : Promise.resolve(null),
   ]);
-  return NextResponse.json({ checkedAt: new Date().toISOString(), ping, health, dailyActivity, images });
+  return NextResponse.json({ checkedAt: new Date().toISOString(), ping, health, dailyActivity, images, spend });
 }

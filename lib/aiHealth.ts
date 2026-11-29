@@ -9,6 +9,9 @@ import { ensureAiCallLogTable, pruneAiCallLog, readHeartbeat, type AiErrorType }
 const PRICING: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {
   "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
   "claude-haiku-4-5": { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },
+  // The /analyze page's models (its streamed calls log 0 tokens, so these rarely apply — see untracked in loadDailySpend).
+  "claude-sonnet-4-6": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+  "claude-opus-4-6": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
 };
 function priceFor(model: string | null) {
   if (!model) return null;
@@ -240,5 +243,59 @@ export async function loadDailyTokens(days = 14): Promise<DailyTokens[]> {
     d.byCategory[categoryOf(r.route)] += r.tokens;
     d.total += r.tokens;
   }
+  return [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
+}
+
+export type DailySpend = {
+  day: string;
+  calls: number;
+  okCalls: number;
+  /** Estimated from logged tokens; calls of an unpriced model are not in it (see byModel). */
+  costUsd: number;
+  byModel: { model: string | null; calls: number; okCalls: number; inputTokens: number; outputTokens: number; costUsd: number | null }[];
+  /** Successful calls that logged no tokens at all (streamed, e.g. /analyze): their cost is not in costUsd. */
+  untracked: { route: string; calls: number }[];
+};
+
+type SpendRow = { day: string; model: string | null; calls: number; ok_calls: number; input: number; output: number; cache_read: number; cache_write: number };
+type UntrackedRow = { day: string; route: string; calls: number };
+
+/**
+ * What the AI calls cost per UTC day, by model, for the last `days` days (the log keeps 14) —
+ * the answer to "why did the credit run out?". Estimated from logged tokens with PRICING; the
+ * Anthropic API exposes no balance, so the Console's usage page stays the real figure.
+ */
+export async function loadDailySpend(days = 14): Promise<DailySpend[]> {
+  await ensureAiCallLogTable();
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  const [rows, untracked] = await Promise.all([
+    prisma.$queryRaw<SpendRow[]>`
+      SELECT to_char(date_trunc('day', "createdAt"), 'YYYY-MM-DD') AS day, model,
+             COUNT(*)::int AS calls, (COUNT(*) FILTER (WHERE ok))::int AS ok_calls,
+             COALESCE(SUM("inputTokens"), 0)::int AS input, COALESCE(SUM("outputTokens"), 0)::int AS output,
+             COALESCE(SUM("cacheReadTokens"), 0)::int AS cache_read, COALESCE(SUM("cacheWriteTokens"), 0)::int AS cache_write
+      FROM "AiCallLog" WHERE "createdAt" >= ${since} GROUP BY 1, 2`,
+    prisma.$queryRaw<UntrackedRow[]>`
+      SELECT to_char(date_trunc('day', "createdAt"), 'YYYY-MM-DD') AS day, route, COUNT(*)::int AS calls
+      FROM "AiCallLog"
+      WHERE "createdAt" >= ${since} AND ok AND "inputTokens" = 0 AND "outputTokens" = 0 AND route <> 'admin-ping'
+      GROUP BY 1, 2`,
+  ]);
+  const byDay = new Map<string, DailySpend>();
+  const dayOf = (day: string) => {
+    let d = byDay.get(day);
+    if (!d) { d = { day, calls: 0, okCalls: 0, costUsd: 0, byModel: [], untracked: [] }; byDay.set(day, d); }
+    return d;
+  };
+  for (const r of rows) {
+    const d = dayOf(r.day);
+    const p = priceFor(r.model);
+    const cost = p ? (r.input * p.input + r.output * p.output + r.cache_read * p.cacheRead + r.cache_write * p.cacheWrite) / 1e6 : null;
+    d.calls += r.calls;
+    d.okCalls += r.ok_calls;
+    if (cost !== null) d.costUsd += cost;
+    d.byModel.push({ model: r.model, calls: r.calls, okCalls: r.ok_calls, inputTokens: r.input, outputTokens: r.output, costUsd: cost });
+  }
+  for (const u of untracked) dayOf(u.day).untracked.push({ route: u.route, calls: u.calls });
   return [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
 }
