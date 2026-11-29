@@ -24,6 +24,8 @@ export const AgentStatusQuerySchema = z.object({
   images: z.enum(["0", "1", "true", "false"]).optional().transform((v) => v === "1" || v === "true"),
   /** With images: only spaces whose name contains this. */
   space: z.string().trim().min(1).max(80).optional(),
+  /** `?spend=1`: also the estimated AI spend per day for the last 14 days (lib/aiHealth.ts loadDailySpend). */
+  spend: z.enum(["0", "1", "true", "false"]).optional().transform((v) => v === "1" || v === "true"),
   /** With images: how many days back (default 30). */
   days: z.coerce.number().int().min(1).max(365).optional(),
 });

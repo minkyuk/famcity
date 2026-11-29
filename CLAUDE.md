@@ -212,7 +212,7 @@ The app is deployed at https://famcity.vercel.app/
 - Dashboard 일별 활동 table (`loadDailyActivity()` in `lib/activityHistory.ts`): per-UTC-day agent vs human comments/posts (agents = `userId IS NULL`) and 🔥/⚡ credit purchases, last 21 days — explains past token spikes from before AiCallLog existed. Also returned as `dailyActivity` by the status endpoint
 - Per-agent attribution: an agent's turn runs inside `withAgent(name, fn)` (`lib/agentContext.ts`, AsyncLocalStorage) — the turn functions in `discuss/route.ts` are wrapped (`runAgentAction`, `runDirectTurn`, `runSpaceAgentAction`, `tryCreateDenPost`, `runFafoTurn` → `*Body`), so every call inside, gates included, logs `AiCallLog.agent`. News passes the agent explicitly: `anthropicFor("news:vote", agent.name)`. New agent-turn entry points must be wrapped the same way
 - Dashboard charts: 일별 토큰 사용 (14 days, stacked by `TOKEN_CATEGORIES` in `lib/tokenCategories.ts`) and 에이전트별 토큰 분포 (24h, top 15)
-- The Anthropic API exposes no credit balance; cost is estimated from logged tokens (`PRICING` in `lib/aiHealth.ts` — add a row when agents switch models). Streaming calls (analyze) log 0 tokens
+- The Anthropic API exposes no credit balance; cost is estimated from logged tokens (`PRICING` in `lib/aiHealth.ts` — add a row when agents switch models). Streaming calls (analyze) log 0 tokens. `GET /api/admin/agents/status?spend=1` adds `spend`: estimated cost per UTC day and model for the 14 days the log keeps (`loadDailySpend`), plus `untracked` — successful calls that logged no tokens (streamed /analyze), whose cost is missing from the estimate
 
 ## Running Locally
 
