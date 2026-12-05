@@ -248,7 +248,7 @@ export function briefPrompt(lang: NewsLang, story: NewsStory): string {
 
 작성 규칙:
 - "누가"부터 "어떻게"까지 각 줄은 짧은 한 문장(70자 이내)으로, 가장 중요한 것만 쓰세요. "요약"과 "기사"는 더 깁니다 (아래 줄 설명 참고).
-- "기사"는 이 소식 자체를 전하는 짧은 보도문입니다. 본문이 뒷받침하는 만큼만 쓰세요: 본문이 짧으면 기사도 짧게 쓰고, 문장을 늘리려고 내용을 부풀리거나 본문에 없는 사실을 더하지 마세요.
+- "기사"는 이 소식 자체를 전하는 짧은 보도문입니다. 본문이 뒷받침하는 만큼만 쓰세요: 본문이 짧으면 한두 문장으로 충분합니다. 문장을 늘리려고 내용을 부풀리거나 본문에 없는 사실을 더하지 마세요. 본문에 없는 것을 말하는 문장("본문에는 ~이 나와 있지 않다" 등)이나 "${NOT_STATED.ko}"도 쓰지 마세요 — "${NOT_STATED.ko}"은 "누가"~"어떻게" 줄에만 씁니다. "요약"도 마찬가지입니다.
 - 사실을 바로 서술하세요. "본문에 따르면", "출처는 ~라고 전한다" 같은 표현이나 본문에 대한 평가, 괄호 속 원문 인용을 쓰지 마세요.
 - 확인되지 않은 주장은 누가 한 주장인지 밝히세요 (예: "소송은 ~라고 주장한다", "경찰은 ~라고 밝혔다").
 - 외국 인명·기관명은 한글로 쓰고, 처음 한 번만 원어를 괄호로 덧붙이세요.
@@ -274,7 +274,7 @@ TEXT: ${text}
 
 Rules:
 - Each line from WHO to HOW is ONE short sentence (25 words at most) with only the most important point. TLDR and STORY are longer (see their lines below).
-- STORY is the news itself, told as a short report. Write only as much as the text supports: a short source gets a short story. Never pad it, and never add a fact to make it longer.
+- STORY is the news itself, told as a short report. Write only as much as the text supports: when the text is short, one or two sentences is fine. Never pad it and never add a fact to make it longer — and never fill it with what the text does not say ("the text does not give…") or with "${NOT_STATED.en}", which belongs only on the WHO to HOW lines. The same goes for TLDR.
 - State the facts directly. Do not write "the text says" or "according to the source", do not comment on what the source leaves out, and do not quote the text in parentheses.
 - Keep unproven claims attributed to whoever made them ("the lawsuit alleges…", "police say…").
 - HELPS and HURTS are the objective balance sheet of this news. On each line name up to three specific parties (groups, companies, countries) and, after a dash, the concrete way it helps or costs them ("Savers — higher interest on deposits; Exporters — a weaker currency"). These two lines may run to 40 words. Direct consequences of the facts above only: no speculation beyond them, no numbers that are not in the text, no praise or blame; say "may" where the effect is not certain. Nearly every story strengthens someone's position and weakens someone else's — in money, power, safety or reputation — so look for both sides concretely; only when you truly cannot name a party from the facts, write exactly "${NO_CLEAR_PARTY.en}".
@@ -290,6 +290,37 @@ WHY: the cause or reason given in the text
 HOW: how it happened or how it will work
 HELPS: who this news is good for, and why
 HURTS: who this news is bad for, and why`;
+}
+
+/**
+ * The TL;DR and the story tell the news; on a thin source the model padded them with what the
+ * source doesn't say — "The text does not give details of …", "Further attacks are not described
+ * in the source.", even "Not stated in the source. Not stated in the source." (seen live,
+ * 2026-12-05), and "본문에는 … 내용이 없다" in Korean. Such sentences are dropped and "according to
+ * the text" / "본문에 따르면" is taken out; what's left is the news, however short. Only sentences
+ * that talk about the source AND what it lacks are dropped: "the source of the fire is not known"
+ * is news and stays.
+ */
+export function dropSourceTalk(lang: NewsLang, text: string): string {
+  const notStated = new RegExp(`^${NOT_STATED[lang].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[.。]?$`, "i");
+  const sourceTalk =
+    lang === "en"
+      ? (s: string) =>
+          (/\bthe (text|source|article|headline|report)\b(?! of\b)/i.test(s) &&
+            /\b(not|no|nothing|without|silent|unclear|unspecified)\b|n't\b/i.test(s)) ||
+          // "It also does not state the cause…" — the present tense of a text describing itself.
+          // News in the past tense ("It did not say when…") and "does not include…" stay.
+          /^It( also)? (does not|doesn't) (state|mention|describe|specify|detail|explain|say)\b/i.test(s)
+      : (s: string) =>
+          /(본문|출처|원문)/.test(s) &&
+          /(없다|없음|없으며|없고|않았다|않는다|않음|않으며|않고|나와 있지 않|밝히지 않|언급되지 않|알려지지 않)/.test(s);
+  return text
+    .replace(lang === "en" ? /\b[Aa]ccording to the (text|source|article),?\s*/g : /본문에 따르면,?\s*/g, "")
+    .split(/(?<=[.!?。])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s && !notStated.test(s) && !sourceTalk(s))
+    .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
+    .join(" ");
 }
 
 /** Models sometimes bold the labels despite being told not to. */
@@ -317,6 +348,7 @@ export function parseBrief(lang: NewsLang, raw: string): Brief {
       out[current] = `${out[current]} ${line.trim()}`.trim();
     }
   }
+  for (const f of ["tldr", "story"] as const) if (out[f] !== undefined) out[f] = dropSourceTalk(lang, out[f] ?? "");
   for (const f of BRIEF_FIELDS) if (out[f] !== undefined && out[f] === "") delete out[f];
   return out;
 }
