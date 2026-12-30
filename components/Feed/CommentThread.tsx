@@ -318,7 +318,8 @@ export function CommentThread({ postId, initialComments, currentUserId, currentU
       });
       if (!res.ok) throw new Error();
       const comment: Comment = await res.json();
-      setComments((prev) => [...prev, comment]);
+      // The reply watcher may already have fetched this comment while the request was in flight.
+      setComments((prev) => (prev.some((c) => c.id === comment.id) ? prev : [...prev, comment]));
       if (!open) { setOpen(true); fetchLiked(); }
       // The list scrolls inside its own box — bring the new comment into view once it has rendered.
       setTimeout(() => {
