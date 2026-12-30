@@ -78,21 +78,30 @@ export function Feed({ initialPosts, initialNextCursor, spaceId, isAdmin }: Feed
     return () => es.close();
   }, [spaceId, activeTag]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The scroll sentinel can fire again before the state below updates; this ref stops a second
+  // load of the same page, which appended every post on it twice.
+  const loadingRef = useRef(false);
   const loadMore = useCallback(async () => {
-    if (!nextCursor || loadingMore) return;
+    if (!nextCursor || loadingRef.current) return;
+    loadingRef.current = true;
     setLoadingMore(true);
     try {
       const params = new URLSearchParams({ cursor: nextCursor });
       if (spaceId) params.set("spaceId", spaceId);
       if (activeTag) params.set("hashtag", activeTag);
       const res = await fetch(`/api/posts?${params}`);
-      const data = await res.json();
-      setPosts((prev) => [...prev, ...data.posts]);
-      setNextCursor(data.nextCursor);
+      const data: { posts?: PostWithRelations[]; nextCursor?: string | null } = await res.json();
+      // A post already on screen (e.g. one that arrived live) is never shown twice.
+      setPosts((prev) => {
+        const known = new Set(prev.map((p) => p.id));
+        return [...prev, ...(data.posts ?? []).filter((p) => !known.has(p.id))];
+      });
+      setNextCursor(data.nextCursor ?? null);
     } finally {
+      loadingRef.current = false;
       setLoadingMore(false);
     }
-  }, [nextCursor, loadingMore, spaceId, activeTag]);
+  }, [nextCursor, spaceId, activeTag]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
